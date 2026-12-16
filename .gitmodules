@@ -1,0 +1,3 @@
+[submodule "pmskills"]
+	path = pmskills
+	url = https://github.com/jlastwood/pmskillsforclaude.git

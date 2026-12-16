@@ -12,7 +12,7 @@ import anthropic
 import streamlit as st
 
 HERE = Path(__file__).parent
-SKILLS_DIR = Path(os.environ.get("PM_SKILLS_DIR", HERE.parent / "skills"))
+SKILLS_DIR = Path(os.environ.get("PM_SKILLS_DIR", HERE / "pmskills" / "skills"))  # git submodule
 WORKSPACE_ROOT = Path(os.environ.get("PM_WORKSPACE", HERE / "workspaces"))
 MODEL = "claude-sonnet-5-5"
 FOLDERS = ["01-Initiating", "02-Planning", "03-Executing", "04-Monitoring", "05-Closing", "_process"]
