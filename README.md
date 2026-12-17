@@ -1,13 +1,13 @@
 # pm-initiating-streamlit
 
-Prototype Streamlit chat page that runs the `pm-initiating` skill with the Anthropic API.
-Skills come from https://github.com/jlastwood/pmskillsforclaude, included as the `pmskills/` git submodule.
+Guided web wizard for the **pm-initiating** skill: Setup, Charter, Stakeholders, Profile, then export.
 
-Clone with `git clone --recurse-submodules <this repo>` (or run `git submodule update --init` afterwards).
-To pull newer skills: `git submodule update --remote pmskills`, then commit the new pointer.
+- `app.py` — the clean guided wizard. Works with **no AI and no API key**. Users download a ZIP of Markdown deliverables (charter, stakeholder register and matrix, project profile, run log) and a `project.json` to resume later. Nothing is stored on the server.
+- Optional AI: each charter section has a ready-to-paste prompt for claude.ai. Users may also paste **their own** Anthropic API key in the sidebar to enable "Draft with AI".
+- `pm_initiating_app.py` — earlier chat prototype that runs the skill itself through the API (needs `ANTHROPIC_API_KEY`).
+- `pmskills/` — git submodule of https://github.com/jlastwood/pmskillsforclaude (clone with `--recurse-submodules`).
 
 ```
 pip install -r requirements.txt
-streamlit run pm_initiating_app.py
+streamlit run app.py
 ```
-Set `ANTHROPIC_API_KEY` as an env var or in `.streamlit/secrets.toml`.
