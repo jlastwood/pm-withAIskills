@@ -16,10 +16,11 @@ import zipfile
 import pandas as pd
 import streamlit as st
 
+from common import *  # shared helpers and table schemas
+import planning
+
 MODEL = "claude-sonnet-5-5"
-TODAY = dt.date.today().isoformat()
 FOLDERS = ["01-Initiating", "02-Planning", "03-Executing", "04-Monitoring", "05-Closing", "_process"]
-REDACTED = "[REDACTED]"
 BUDGET_NOTE = ("Financial details are masked in this version. Contract values, rates, day counts, and the "
                "payment schedule are held in the signed contract and SOW and are available to authorised "
                "parties on request.")
@@ -37,23 +38,8 @@ CHARTER = [
     ("stake", "10. Key Stakeholders", "Leave blank to fill from the Stakeholder tab."),
     ("sponsor", "11. Sponsor Authorization & Sign-off", "Sponsor name(s) and sign-off date."),
 ]
-HML = ["H", "M", "L"]
-SH_COLS = ["ID", "Name", "Role / Title", "Organization", "Contact", "Category", "Requirements & Expectations",
-           "Power", "Interest", "Influence", "Phase of Most Interest", "Current Engagement", "Classification", "Notes"]
-GL_COLS = ["Term", "Category", "Canonical Form", "Definition", "Known Variants / Misspellings", "Notes"]
 GL_CATS = ["Person", "Company", "Acronym", "System", "Jargon"]
-RK_COLS = ["Title", "Statement", "Type", "Category", "Source", "Probability", "Impact", "Impact on constraints",
-           "Response strategy", "Mitigation", "Trigger", "Owner", "Status", "Closed reason"]
-COLS = {"sh": SH_COLS, "gl": GL_COLS, "rk": RK_COLS}
-LEVELS = ["Very Low", "Low", "Medium", "High", "Very High"]
 # Probability x Impact -> priority (from pm-riskmanagement)
-MATRIX = {
-    "Very High": ["Medium", "High", "High", "Critical", "Critical"],
-    "High": ["Medium", "Medium", "High", "High", "Critical"],
-    "Medium": ["Low", "Medium", "Medium", "High", "High"],
-    "Low": ["Low", "Low", "Medium", "Medium", "High"],
-    "Very Low": ["Low", "Low", "Low", "Medium", "Medium"],
-}
 ACRONYM_SKIP = {"TBC", "THE", "AND", "FOR", "NOT", "ALL", "YES", "NO", "N/A", "TBD"}
 APPROACH_DEF = {
     "Waterfall": "A delivery approach with stable, fixed scope delivered in sequential phases",
@@ -66,78 +52,33 @@ LANG_RULES = {"American English": "US spelling; dates as Month D, YYYY",
               "Canadian English": "Canadian spelling; dates as YYYY-MM-DD"}
 
 
-def S(key, default=""):
-    v = st.session_state.get(key, default)
-    return default if v is None else v
 
 
-def redact() -> bool:
-    return bool(S("s_redact", False))
 
 
-def cell(v) -> str:
-    return str(v if v is not None else "").replace("|", "/").replace("\n", " ").strip()
 
 
-def author() -> str:
-    return S("s_author") or "TBC"
 
 
-def version_line() -> str:
-    return f"*Version 1.0 | {TODAY} | {author()} | Draft*"
 
 
-def mask(text: str) -> str:
-    """Mask currency amounts and rates when redaction is on."""
-    if not redact():
-        return text
-    text = re.sub(r"[£$€]\s?\d[\d,\.]*\s?[kKmM]?(?:/day|/hr|/hour)?", REDACTED, text)
-    return re.sub(r"\b\d{1,3}(?:,\d{3})+\b", REDACTED, text)
 
 
 # ---------- editable tables ----------
-def to_init(rows, cols) -> pd.DataFrame:
-    return pd.DataFrame([{c: (r.get(c) or None) for c in cols} for r in rows], columns=cols)
 
 
-def set_table(name: str, rows: list):
-    st.session_state[name + "_rows"] = rows
-    st.session_state[name + "_init"] = to_init(rows, COLS[name])
-    st.session_state[name + "_ver"] = S(name + "_ver", 0) + 1
 
 
-def table(name: str, cfg: dict):
-    if name + "_init" not in st.session_state:
-        st.session_state[name + "_init"] = pd.DataFrame(columns=COLS[name])
-    edited = st.data_editor(st.session_state[name + "_init"], key=f"{name}_ed_{S(name + '_ver', 0)}",
-                            num_rows="dynamic", column_config=cfg, width="stretch", hide_index=True)
-    st.session_state[name + "_rows"] = edited.fillna("").to_dict("records")
 
 
-def sel(options):
-    return st.column_config.SelectboxColumn(options=options)
 
 
-def register_rows() -> list[dict]:
-    rows = [dict(r) for r in S("sh_rows", []) if str(r.get("Name", "")).strip()]
-    for i, r in enumerate(rows, 1):
-        r["ID"] = r.get("ID") or f"S-{i:02d}"
-    return rows
 
 
-def risk_rows() -> list[dict]:
-    return [r for r in S("rk_rows", []) if str(r.get("Title", "")).strip()]
 
 
-def glossary_rows() -> list[dict]:
-    return [r for r in S("gl_rows", []) if str(r.get("Term", "")).strip()]
 
 
-def priority(p: str, i: str):
-    if p in MATRIX and i in LEVELS:
-        score = (LEVELS.index(p) + 1) * (LEVELS.index(i) + 1)
-        return score, MATRIX[p][LEVELS.index(i)]
-    return None, "Unscored"
 
 
 # ---------- deliverable builders ----------
@@ -261,7 +202,7 @@ def risk_md() -> str:
 * **Raised:** {TODAY} | **Last reviewed:** {TODAY} | **Closed:** {closed}
 """)
     head = (f"# Risk Register — {S('s_name')}\n\n"
-            "*Draft — appetite and constraint ranking to be set in planning*\n\n"
+            f"{risk_setup_note()}\n\n"
             "| ID | Risk | Priority | Status | Owner |\n|---|---|---|---|---|\n")
     body = head + "\n".join(summary) + "\n\n" + "\n".join(entries) + f"\n{version_line()}\n"
     return mask(body)
@@ -322,7 +263,8 @@ def deliverables() -> dict:
             "01-Initiating/Project-Profile.md": profile_md(),
             "03-Executing/Project-Glossary.md": glossary_md(),
             "04-Monitoring/Risk-Register.md": risk_md(),
-            "_process/pm-initiating-run-log.md": run_log_md()}
+            "_process/pm-initiating-run-log.md": run_log_md(),
+            **planning.planning_docs()}
 
 
 def build_zip() -> bytes:
@@ -394,6 +336,10 @@ def prefill_glossary():
         add(org, "Company", org, "Organization involved in the project (to confirm)", "From Stakeholder Register")
     approach = S("p_approach", "Hybrid")
     add(approach, "Jargon", approach, APPROACH_DEF[approach], "From Project Profile")
+    for r in planning.R("rs", "Role"):
+        add(r["Role"], "Jargon", r["Role"], "Project role (to confirm)", "From Resource plan")
+    for r in planning.R("tl", "Tool"):
+        add(r["Tool"], "System", r["Tool"], f"Tool used for {r.get('Used for') or 'the project'} (to confirm)", "From Tools & Technology")
     text = " ".join(S(k) for k in ["c_purpose", "c_objectives", "c_requirements", "c_description", "p_rationale"])
     for tok in sorted(set(re.findall(r"\b[A-Z]{2,6}\b", text))):
         if tok not in ACRONYM_SKIP:
@@ -454,7 +400,6 @@ def ai_risks():
 
 
 # ---------- save / load ----------
-KEEP = ("s_", "c_", "p_", "g_")
 
 
 def snapshot() -> str:
@@ -475,8 +420,8 @@ def load_snapshot(upload):
 
 # ---------- page ----------
 st.set_page_config(page_title="Project Initiating", page_icon="📋", layout="wide")
-st.title("📋 Initiating a project")
-st.caption("Four guided steps: Charter, Stakeholders, Profile, Risks. The glossary grows as you go. Then export.")
+st.title("📋 Initiating & planning a project")
+st.caption("Initiating: Charter, Stakeholders, Profile, Risks. Planning: scope, baselines and management plans. The glossary grows as you go.")
 
 with st.sidebar:
     st.header("Your project")
@@ -486,138 +431,151 @@ with st.sidebar:
         load_snapshot(up)
         st.rerun()
     done = completeness()
+    st.markdown("**Initiating**")
     st.progress(sum(done.values()) / len(done), text=f"{sum(done.values())} of {len(done)} complete")
     for label, ok in (("Charter", done["charter"]), ("Stakeholders", done["stakeholders"]),
                       ("Profile", done["profile"]), ("Risk register (draft)", done["risks"]),
                       ("Glossary", done["glossary"])):
         st.write(("✅ " if ok else "⬜ ") + label)
+    pdone, preq = planning.step_done(), planning.required_ids()
+    st.markdown(f"**Planning** · {S('pl_rigor', 'Lite')} pass")
+    st.progress(sum(pdone[i] for i in preq) / len(preq), text=f"{sum(pdone[i] for i in preq)} of {len(preq)} required complete")
+    for pid, label, _ in planning.PLAN_STEPS:
+        st.write(("✅ " if pdone[pid] else "⬜ ") + label + ("" if pid in preq else " *(optional)*"))
+    st.caption("Baselines — " + " · ".join(f"{k} {'✅' if v else '⬜'}" for k, v in planning.baselines().items()))
     st.download_button("Save progress (project.json)", snapshot(), "project.json", "application/json")
     st.divider()
     st.text_input("Anthropic API key (optional)", type="password", key="api_key",
                   help="Only for the 'Draft with AI' buttons. Your own key, kept in this browser session only.")
 
-t_setup, t_charter, t_stake, t_profile, t_risk, t_gloss, t_export = st.tabs(
-    ["① Setup", "② Charter", "③ Stakeholders", "④ Profile", "⑤ Risks", "⑥ Glossary", "⑦ Review & export"])
+t_init, t_plan, t_export = st.tabs(["Initiating", "Planning", "Review & export"])
 
-with t_setup:
-    c1, c2 = st.columns(2)
-    c1.text_input("Project name", key="s_name")
-    c2.text_input("Short name / ID", key="s_short", help="Used in file names and report titles")
-    c1.text_input("Planned start (YYYY-MM-DD)", key="s_start")
-    c2.text_input("Planned end (YYYY-MM-DD)", key="s_end")
-    c1.selectbox("Reporting cadence", ["Monthly", "Bi-weekly", "Weekly"], key="s_cadence",
-                 help="Monthly for large projects, weekly or bi-weekly for smaller ones")
-    c2.text_input("Currency (ISO code)", key="s_currency", placeholder="GBP")
-    c1.text_input("Client's country", key="s_country", help="Its public holidays form the project calendar")
-    c2.text_input("Project time zone", key="s_tz", placeholder="Europe/London")
-    c1.text_input("Sponsor documents folder", key="s_sponsor_dir")
-    c2.text_input("Team documents folder", key="s_team_dir")
-    c1.text_input("Prepared by", key="s_author")
-    st.toggle("Redact financial details", key="s_redact",
-              help="Masks the charter budget and any currency amounts in the risk register. Full version is the default.")
+with t_init:
+    t_setup, t_charter, t_stake, t_profile, t_risk, t_gloss = st.tabs(
+        ["① Setup", "② Charter", "③ Stakeholders", "④ Profile", "⑤ Risks", "⑥ Glossary"])
 
-with t_charter:
-    st.info("Fill what you know; leave the rest as TBC. Use the helper under each box for AI drafting.")
-    for key, title, hint in CHARTER:
-        st.text_area(title, key="c_" + key, height=110, placeholder=hint)
-        with st.expander("AI help", expanded=False):
-            if key == "budget" and redact():
-                st.caption("Redaction is on, so no budget details are shared with AI.")
-            elif S("api_key"):
-                st.button("Draft with AI", key="ai_" + key, on_click=ai_draft, args=(key, title))
-            else:
-                st.caption("Copy this into claude.ai, then paste the answer above:")
-                st.code(section_prompt(key, title), language=None)
-    if S("ai_err"):
-        st.error(S("ai_err"))
+    with t_setup:
+        c1, c2 = st.columns(2)
+        c1.text_input("Project name", key="s_name")
+        c2.text_input("Short name / ID", key="s_short", help="Used in file names and report titles")
+        c1.text_input("Planned start (YYYY-MM-DD)", key="s_start")
+        c2.text_input("Planned end (YYYY-MM-DD)", key="s_end")
+        c1.selectbox("Reporting cadence", ["Monthly", "Bi-weekly", "Weekly"], key="s_cadence",
+                     help="Monthly for large projects, weekly or bi-weekly for smaller ones")
+        c2.text_input("Currency (ISO code)", key="s_currency", placeholder="GBP")
+        c1.text_input("Client's country", key="s_country", help="Its public holidays form the project calendar")
+        c2.text_input("Project time zone", key="s_tz", placeholder="Europe/London")
+        c1.text_input("Sponsor documents folder", key="s_sponsor_dir")
+        c2.text_input("Team documents folder", key="s_team_dir")
+        c1.text_input("Prepared by", key="s_author")
+        st.toggle("Redact financial details", key="s_redact",
+                  help="Masks the charter budget and any currency amounts in the risk register. Full version is the default.")
 
-with t_stake:
-    st.write("Add one row per person or group. Power and Interest (H/M/L) place them on the analysis matrix.")
-    table("sh", {"Category": sel(["Internal", "External"]), "Power": sel(HML), "Interest": sel(HML),
-                 "Influence": sel(HML),
-                 "Current Engagement": sel(["Unaware", "Resistant", "Neutral", "Supportive", "Leading"]),
-                 "Classification": sel(["Supporter", "Neutral", "Resistant"])})
-
-with t_profile:
-    c1, c2 = st.columns(2)
-    c1.selectbox("Delivery approach", ["Hybrid", "Waterfall", "Agile"], key="p_approach",
-                 help="Hybrid when signals are mixed or unclear")
-    c2.text_area("Rationale", key="p_rationale", height=90, placeholder="Scope stability, requirement clarity, change tolerance")
-    c1.radio("Part of a program?", ["No", "Yes"], key="p_program", horizontal=True)
-    c2.text_input("Program / portfolio name", key="p_program_name")
-    c1.selectbox("Project stage", ["Idea", "Feasibility", "Requirements", "Design", "Architecture",
-                                   "Ready to build", "In delivery"], key="p_stage")
-    c1.selectbox("Requirements complete?", ["No", "Partial", "Yes"], key="p_req")
-    c1.selectbox("Design complete?", ["No", "Partial", "Yes"], key="p_design")
-    c1.selectbox("Architecture complete?", ["No", "Partial", "Yes"], key="p_arch")
-    c2.text_area("Dependencies on other projects / workstreams", key="p_deps", height=90)
-    c2.text_input("Business PM", key="p_bpm")
-    c2.text_input("Internal / Delivery PM", key="p_dpm", help="Leave one blank if a single PM covers both")
-    c1.selectbox("Resources assigned?", ["No", "Partial", "Yes"], key="p_resourced")
-    c2.text_area("Known roles / names", key="p_roles", height=90)
-    c1.radio("Contracts in place (draft or signed)?", ["No", "Yes"], key="p_contracts", horizontal=True)
-    if S("p_contracts", "No") == "Yes":
-        c1.selectbox("Contract status", ["Draft", "Signed", "Both (some draft, some signed)"], key="p_contract_status")
-        c2.text_area("Which contracts?", key="p_contract_notes", height=90,
-                     placeholder="e.g. SOW (signed), MSA (draft). No amounts needed.")
-    c1.selectbox("Done this type of project before?", ["No", "Yes"], key="p_precedent")
-    c2.text_area("Prior projects / reusable assets / lessons learned", key="p_prior", height=90)
-
-with t_risk:
-    st.write("First high-level draft. Add risks top down from the charter's objectives and constraints. "
-             "Every risk needs a **Source**. Set Status to **Open** to accept a risk, or **Closed** with a reason to reject it. "
-             "Appetite and constraint ranking are set later, in planning.")
-    st.button("Import risks from Charter §5", on_click=import_charter_risks,
-              help="Adds one Proposed risk per line of charter section 5")
-    with st.expander("Suggest more risks with AI", expanded=False):
-        if S("api_key"):
-            st.button("Suggest risks with AI", key="ai_risks", on_click=ai_risks)
-        else:
-            st.caption("Copy this into claude.ai, then paste the answer below:")
-            st.code(risk_prompt(), language=None)
-        st.text_area("Suggested risks (one per line: Title | Category | Statement)", key="r_paste", height=120)
-        st.button("Add pasted lines as Proposed risks", on_click=add_pasted_risks)
+    with t_charter:
+        st.info("Fill what you know; leave the rest as TBC. Use the helper under each box for AI drafting.")
+        for key, title, hint in CHARTER:
+            st.text_area(title, key="c_" + key, height=110, placeholder=hint)
+            with st.expander("AI help", expanded=False):
+                if key == "budget" and redact():
+                    st.caption("Redaction is on, so no budget details are shared with AI.")
+                elif S("api_key"):
+                    st.button("Draft with AI", key="ai_" + key, on_click=ai_draft, args=(key, title))
+                else:
+                    st.caption("Copy this into claude.ai, then paste the answer above:")
+                    st.code(section_prompt(key, title), language=None)
         if S("ai_err"):
             st.error(S("ai_err"))
-    table("rk", {"Type": sel(["Threat", "Opportunity"]),
-                 "Category": sel(["Scope", "Schedule", "Cost", "Quality", "Resource", "Procurement", "Technical",
-                                  "External", "Stakeholder", "Governance"]),
-                 "Probability": sel(LEVELS), "Impact": sel(LEVELS),
-                 "Impact on constraints": sel(["Scope", "Quality", "Time", "Cost", "Multiple"]),
-                 "Response strategy": sel(["Avoid", "Transfer", "Mitigate", "Accept"]),
-                 "Status": sel(["Proposed", "Open", "Closed"])})
-    missing = [r["Title"] for r in risk_rows() if not str(r.get("Source", "")).strip()]
-    if missing:
-        st.warning("Missing a Source: " + ", ".join(missing))
-    if risk_rows():
-        view = [{"ID": f"R-{n:03d}", "Risk": r["Title"], "Score": priority(r.get("Probability", ""), r.get("Impact", ""))[0],
-                 "Priority": priority(r.get("Probability", ""), r.get("Impact", ""))[1]}
-                for n, r in enumerate(risk_rows(), 1)]
-        st.caption("Calculated priority (probability × impact):")
-        st.dataframe(pd.DataFrame(view), hide_index=True, width="stretch")
 
-with t_gloss:
-    st.write("The glossary is a living document. Add acronyms, jargon, systems, companies and people "
-             "(first name and last initial). **No financial figures.**")
-    g1, g2 = st.columns(2)
-    country = S("s_country").lower()
-    hint = ("British English" if re.search(r"\buk\b|united kingdom|england|scotland|wales", country)
-            else "Canadian English" if "canad" in country
-            else "American English" if re.search(r"\bus\b|\busa\b|united states", country) else "")
-    lang = g1.selectbox("Language standard", LANGS, key="g_lang",
-                        help="If not chosen, the glossary marks it (to confirm)")
-    if hint and lang == LANGS[0]:
-        g1.caption(f"Suggested from the client's country: {hint}")
-    g2.text_input("Spelling and date rules", key="g_rules",
-                  placeholder=LANG_RULES.get(lang, "e.g. UK spelling; dates as D Month YYYY"))
-    st.button("Add terms from my charter, stakeholders and profile", on_click=prefill_glossary,
-              help="Adds missing terms only. Never changes an existing definition.")
-    table("gl", {"Category": sel(GL_CATS)})
-    st.text_area("Extra open items to verify (one per line)", key="g_open", height=70)
-    bad = [r["Term"] for r in glossary_rows()
-           if re.search(r"[£$€]\s?\d", " ".join(str(v) for v in r.values()))]
-    if bad:
-        st.warning("Financial figures found in: " + ", ".join(bad) + ". Remove them: the glossary holds none.")
+    with t_stake:
+        st.write("Add one row per person or group. Power and Interest (H/M/L) place them on the analysis matrix.")
+        table("sh", {"Category": sel(["Internal", "External"]), "Power": sel(HML), "Interest": sel(HML),
+                     "Influence": sel(HML),
+                     "Current Engagement": sel(["Unaware", "Resistant", "Neutral", "Supportive", "Leading"]),
+                     "Classification": sel(["Supporter", "Neutral", "Resistant"])})
+
+    with t_profile:
+        c1, c2 = st.columns(2)
+        c1.selectbox("Delivery approach", ["Hybrid", "Waterfall", "Agile"], key="p_approach",
+                     help="Hybrid when signals are mixed or unclear")
+        c2.text_area("Rationale", key="p_rationale", height=90, placeholder="Scope stability, requirement clarity, change tolerance")
+        c1.radio("Part of a program?", ["No", "Yes"], key="p_program", horizontal=True)
+        c2.text_input("Program / portfolio name", key="p_program_name")
+        c1.selectbox("Project stage", ["Idea", "Feasibility", "Requirements", "Design", "Architecture",
+                                       "Ready to build", "In delivery"], key="p_stage")
+        c1.selectbox("Requirements complete?", ["No", "Partial", "Yes"], key="p_req")
+        c1.selectbox("Design complete?", ["No", "Partial", "Yes"], key="p_design")
+        c1.selectbox("Architecture complete?", ["No", "Partial", "Yes"], key="p_arch")
+        c2.text_area("Dependencies on other projects / workstreams", key="p_deps", height=90)
+        c2.text_input("Business PM", key="p_bpm")
+        c2.text_input("Internal / Delivery PM", key="p_dpm", help="Leave one blank if a single PM covers both")
+        c1.selectbox("Resources assigned?", ["No", "Partial", "Yes"], key="p_resourced")
+        c2.text_area("Known roles / names", key="p_roles", height=90)
+        c1.radio("Contracts in place (draft or signed)?", ["No", "Yes"], key="p_contracts", horizontal=True)
+        if S("p_contracts", "No") == "Yes":
+            c1.selectbox("Contract status", ["Draft", "Signed", "Both (some draft, some signed)"], key="p_contract_status")
+            c2.text_area("Which contracts?", key="p_contract_notes", height=90,
+                         placeholder="e.g. SOW (signed), MSA (draft). No amounts needed.")
+        c1.selectbox("Done this type of project before?", ["No", "Yes"], key="p_precedent")
+        c2.text_area("Prior projects / reusable assets / lessons learned", key="p_prior", height=90)
+
+    with t_risk:
+        st.write("First high-level draft. Add risks top down from the charter's objectives and constraints. "
+                 "Every risk needs a **Source**. Set Status to **Open** to accept a risk, or **Closed** with a reason to reject it. "
+                 "Appetite and constraint ranking are set later, in planning.")
+        st.button("Import risks from Charter §5", on_click=import_charter_risks,
+                  help="Adds one Proposed risk per line of charter section 5")
+        with st.expander("Suggest more risks with AI", expanded=False):
+            if S("api_key"):
+                st.button("Suggest risks with AI", key="ai_risks", on_click=ai_risks)
+            else:
+                st.caption("Copy this into claude.ai, then paste the answer below:")
+                st.code(risk_prompt(), language=None)
+            st.text_area("Suggested risks (one per line: Title | Category | Statement)", key="r_paste", height=120)
+            st.button("Add pasted lines as Proposed risks", on_click=add_pasted_risks)
+            if S("ai_err"):
+                st.error(S("ai_err"))
+        table("rk", {"Type": sel(["Threat", "Opportunity"]),
+                     "Category": sel(["Scope", "Schedule", "Cost", "Quality", "Resource", "Procurement", "Technical",
+                                      "External", "Stakeholder", "Governance"]),
+                     "Probability": sel(LEVELS), "Impact": sel(LEVELS),
+                     "Impact on constraints": sel(["Scope", "Quality", "Time", "Cost", "Multiple"]),
+                     "Response strategy": sel(["Avoid", "Transfer", "Mitigate", "Accept"]),
+                     "Status": sel(["Proposed", "Open", "Closed"])})
+        missing = [r["Title"] for r in risk_rows() if not str(r.get("Source", "")).strip()]
+        if missing:
+            st.warning("Missing a Source: " + ", ".join(missing))
+        if risk_rows():
+            view = [{"ID": f"R-{n:03d}", "Risk": r["Title"], "Score": priority(r.get("Probability", ""), r.get("Impact", ""))[0],
+                     "Priority": priority(r.get("Probability", ""), r.get("Impact", ""))[1]}
+                    for n, r in enumerate(risk_rows(), 1)]
+            st.caption("Calculated priority (probability × impact):")
+            st.dataframe(pd.DataFrame(view), hide_index=True, width="stretch")
+
+    with t_gloss:
+        st.write("The glossary is a living document. Add acronyms, jargon, systems, companies and people "
+                 "(first name and last initial). **No financial figures.**")
+        g1, g2 = st.columns(2)
+        country = S("s_country").lower()
+        hint = ("British English" if re.search(r"\buk\b|united kingdom|england|scotland|wales", country)
+                else "Canadian English" if "canad" in country
+                else "American English" if re.search(r"\bus\b|\busa\b|united states", country) else "")
+        lang = g1.selectbox("Language standard", LANGS, key="g_lang",
+                            help="If not chosen, the glossary marks it (to confirm)")
+        if hint and lang == LANGS[0]:
+            g1.caption(f"Suggested from the client's country: {hint}")
+        g2.text_input("Spelling and date rules", key="g_rules",
+                      placeholder=LANG_RULES.get(lang, "e.g. UK spelling; dates as D Month YYYY"))
+        st.button("Add terms from my charter, stakeholders, profile and planning", on_click=prefill_glossary,
+                  help="Adds missing terms only. Never changes an existing definition.")
+        table("gl", {"Category": sel(GL_CATS)})
+        st.text_area("Extra open items to verify (one per line)", key="g_open", height=70)
+        bad = [r["Term"] for r in glossary_rows()
+               if re.search(r"[£$€]\s?\d", " ".join(str(v) for v in r.values()))]
+        if bad:
+            st.warning("Financial figures found in: " + ", ".join(bad) + ". Remove them: the glossary holds none.")
+
+with t_plan:
+    planning.render_planning()
 
 with t_export:
     if not S("s_name").strip():
