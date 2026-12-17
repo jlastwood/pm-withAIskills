@@ -177,6 +177,13 @@ def matrix_md() -> str:
             f"{body}\n\n*High = rated H. M and L count as Low.*\n\n{version_line()}")
 
 
+def contract_detail() -> str:
+    if S("p_contracts", "No") != "Yes":
+        return ""
+    detail = mask(S("p_contract_notes").strip())
+    return f"\n- Contract status: {S('p_contract_status', 'Draft')}" + (f"\n- Contracts: {detail}" if detail else "")
+
+
 def profile_md() -> str:
     g = S
     return f"""# Project Profile — {g('s_name')}
@@ -212,6 +219,9 @@ def profile_md() -> str:
 ## Resourcing
 - Resources assigned? {g('p_resourced', 'No')}
 - Known roles / names: {g('p_roles')}
+
+## Contracts
+- Contracts in place (draft or signed)? {g('p_contracts', 'No')}{contract_detail()}
 
 ## Precedent
 - Done this type of project before? {g('p_precedent', 'No')}
@@ -545,6 +555,11 @@ with t_profile:
     c2.text_input("Internal / Delivery PM", key="p_dpm", help="Leave one blank if a single PM covers both")
     c1.selectbox("Resources assigned?", ["No", "Partial", "Yes"], key="p_resourced")
     c2.text_area("Known roles / names", key="p_roles", height=90)
+    c1.radio("Contracts in place (draft or signed)?", ["No", "Yes"], key="p_contracts", horizontal=True)
+    if S("p_contracts", "No") == "Yes":
+        c1.selectbox("Contract status", ["Draft", "Signed", "Both (some draft, some signed)"], key="p_contract_status")
+        c2.text_area("Which contracts?", key="p_contract_notes", height=90,
+                     placeholder="e.g. SOW (signed), MSA (draft). No amounts needed.")
     c1.selectbox("Done this type of project before?", ["No", "Yes"], key="p_precedent")
     c2.text_area("Prior projects / reusable assets / lessons learned", key="p_prior", height=90)
 
