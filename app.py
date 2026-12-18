@@ -2,8 +2,9 @@
 
 Run:  streamlit run app.py
 Steps: Charter, Stakeholders, Profile, draft Risk Register - plus the living Project Glossary.
-Optional AI: users may paste their OWN Anthropic API key in the sidebar to enable
-"Draft with AI". Without a key, every section offers a prompt to paste into claude.ai.
+Optional AI, in this order: the user's own Claude Code CLI when run locally with
+PM_LOCAL_CLAUDE=1; else their OWN Anthropic API key from the sidebar; else copy a prompt
+into claude.ai and paste the reply back, where it is parsed into the fields.
 Nothing is stored on the server: users download a ZIP of Markdown deliverables and a
 project.json they can re-upload later to resume.
 """
@@ -17,6 +18,7 @@ import pandas as pd
 import streamlit as st
 
 from common import *  # shared helpers and table schemas
+import ai_bridge
 import planning
 
 MODEL = "claude-sonnet-5-5"
@@ -304,7 +306,8 @@ def add_pasted_risks():
     """Pasted lines: Title | Category | Statement"""
     rows = list(S("rk_rows", []))
     have = {str(r.get("Title", "")).lower() for r in rows}
-    for line in S("r_paste").splitlines():
+    text = S("r_paste")
+    for line in (ai_bridge.risk_lines(text) or text).splitlines():
         parts = [p.strip(" -*•\t") for p in line.split("|")]
         if parts and parts[0] and parts[0].lower() not in have:
             cat = parts[1] if len(parts) > 1 else ""
@@ -374,29 +377,81 @@ def risk_prompt() -> str:
             "Stakeholder, Governance. Do not include figures.")
 
 
+def ai_ready() -> str:
+    """'local', 'api' or '' (copy and paste)."""
+    if ai_bridge.local_claude():
+        return "local"
+    return "api" if S("api_key") else ""
+
+
 def ai_call(prompt: str) -> str:
+    prompt = mask(prompt)
+    if ai_ready() == "local":
+        return ai_bridge.run_claude(prompt)
     import anthropic
     client = anthropic.Anthropic(api_key=S("api_key"))
-    r = client.messages.create(model=MODEL, max_tokens=1200,
-                               system="You are a careful project management assistant.",
+    r = client.messages.create(model=MODEL, max_tokens=4000, system=ai_bridge.SYSTEM,
                                messages=[{"role": "user", "content": prompt}])
     return r.content[0].text
 
 
-def ai_draft(key: str, title: str):
-    st.session_state["ai_err"] = ""
+def empty_sections() -> list:
+    return [(k, t) for k, t, _ in CHARTER
+            if not S("c_" + k).strip() and not (k == "budget" and redact())]
+
+
+def charter_prompt() -> str:
+    notes = "\n\n".join(f"{t}:\n{S('c_' + k).strip()}" for k, t, _ in CHARTER
+                        if S("c_" + k).strip() and not (k == "budget" and redact()))
+    wanted = "\n".join(f'- "{k}": {t}' for k, t in empty_sections())
+    return mask(f"Draft the missing sections of a project charter.\n{context()}\n\n"
+                f"What is already written:\n{notes or '(nothing yet)'}\n\n"
+                f"Return ONLY a JSON object with these keys, each a concise Markdown string:\n{wanted}\n\n"
+                "Mark anything you don't know as TBC. Do not invent names, dates or figures.")
+
+
+def apply_sections(reply: str):
+    """Fill empty charter sections only, so typed text is never overwritten."""
+    found = ai_bridge.parse_sections(reply, [k for k, _ in empty_sections()])
+    for k, v in found.items():
+        st.session_state["c_" + k] = v
+    st.session_state["ai_note"] = f"Filled {len(found)} empty section(s). Review them before use."
+
+
+def run_ai(job):
+    st.session_state["ai_err"] = st.session_state["ai_note"] = ""
     try:
-        st.session_state["c_" + key] = ai_call(section_prompt(key, title))
+        job()
     except Exception as e:  # show the problem, never crash the page
         st.session_state["ai_err"] = f"AI draft failed: {e}"
 
 
+def ai_draft(key: str, title: str):
+    def job():
+        st.session_state["c_" + key] = ai_call(section_prompt(key, title))
+    run_ai(job)
+
+
+def ai_draft_all():
+    run_ai(lambda: apply_sections(ai_call(charter_prompt())))
+
+
+def paste_charter():
+    def job():
+        apply_sections(S("c_paste_all"))
+        st.session_state["c_paste_all"] = ""
+    run_ai(job)
+
+
 def ai_risks():
-    st.session_state["ai_err"] = ""
-    try:
-        st.session_state["r_paste"] = ai_call(risk_prompt())
-    except Exception as e:
-        st.session_state["ai_err"] = f"AI draft failed: {e}"
+    def job():
+        lines = ai_bridge.risk_lines(ai_call(risk_prompt()))
+        if not lines:
+            raise ValueError("Claude returned no lines in the 'Title | Category | Statement' form.")
+        st.session_state["r_paste"] = lines
+        add_pasted_risks()
+        st.session_state["ai_note"] = f"Added {len(lines.splitlines())} suggestion(s) as Proposed risks."
+    run_ai(job)
 
 
 # ---------- save / load ----------
@@ -445,8 +500,12 @@ with st.sidebar:
     st.caption("Baselines — " + " · ".join(f"{k} {'✅' if v else '⬜'}" for k, v in planning.baselines().items()))
     st.download_button("Save progress (project.json)", snapshot(), "project.json", "application/json")
     st.divider()
-    st.text_input("Anthropic API key (optional)", type="password", key="api_key",
-                  help="Only for the 'Draft with AI' buttons. Your own key, kept in this browser session only.")
+    if ai_bridge.local_claude():
+        st.success("AI: using Claude Code on this computer, with your own login.")
+    else:
+        st.text_input("Anthropic API key (optional)", type="password", key="api_key",
+                      help="Only for the 'Draft with AI' buttons. Your own key, kept in this browser session only.")
+        st.caption("No key? Use the copy and paste helpers with claude.ai.")
 
 t_init, t_plan, t_export = st.tabs(["Initiating", "Planning", "Review & export"])
 
@@ -472,19 +531,32 @@ with t_init:
                   help="Masks the charter budget and any currency amounts in the risk register. Full version is the default.")
 
     with t_charter:
-        st.info("Fill what you know; leave the rest as TBC. Use the helper under each box for AI drafting.")
+        st.info("Fill what you know; leave the rest as TBC. Draft the empty sections with AI, or one section at a time.")
+        with st.expander("Draft all empty sections with AI", expanded=False):
+            if not empty_sections():
+                st.caption("Every section already has text.")
+            elif ai_ready():
+                st.button("Draft empty sections", key="ai_all", on_click=ai_draft_all)
+            else:
+                st.caption("1. Copy this prompt. 2. Run it in Claude. 3. Paste the whole reply below.")
+                st.code(charter_prompt(), language=None)
+                st.link_button("Open Claude", "https://claude.ai/new")
+                st.text_area("Claude's reply", key="c_paste_all", height=140)
+                st.button("Apply to charter", on_click=paste_charter)
+        if S("ai_note"):
+            st.success(S("ai_note"))
+        if S("ai_err"):
+            st.error(S("ai_err"))
         for key, title, hint in CHARTER:
             st.text_area(title, key="c_" + key, height=110, placeholder=hint)
             with st.expander("AI help", expanded=False):
                 if key == "budget" and redact():
                     st.caption("Redaction is on, so no budget details are shared with AI.")
-                elif S("api_key"):
+                elif ai_ready():
                     st.button("Draft with AI", key="ai_" + key, on_click=ai_draft, args=(key, title))
                 else:
                     st.caption("Copy this into claude.ai, then paste the answer above:")
                     st.code(section_prompt(key, title), language=None)
-        if S("ai_err"):
-            st.error(S("ai_err"))
 
     with t_stake:
         st.write("Add one row per person or group. Power and Interest (H/M/L) place them on the analysis matrix.")
@@ -525,13 +597,15 @@ with t_init:
         st.button("Import risks from Charter §5", on_click=import_charter_risks,
                   help="Adds one Proposed risk per line of charter section 5")
         with st.expander("Suggest more risks with AI", expanded=False):
-            if S("api_key"):
-                st.button("Suggest risks with AI", key="ai_risks", on_click=ai_risks)
+            if ai_ready():
+                st.button("Suggest risks with AI", key="ai_suggest", on_click=ai_risks)
             else:
                 st.caption("Copy this into claude.ai, then paste the answer below:")
                 st.code(risk_prompt(), language=None)
             st.text_area("Suggested risks (one per line: Title | Category | Statement)", key="r_paste", height=120)
             st.button("Add pasted lines as Proposed risks", on_click=add_pasted_risks)
+            if S("ai_note"):
+                st.success(S("ai_note"))
             if S("ai_err"):
                 st.error(S("ai_err"))
         table("rk", {"Type": sel(["Threat", "Opportunity"]),

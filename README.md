@@ -14,7 +14,15 @@ It works with **no AI and no API key**.
 
 ## Optional AI
 
-Each charter section has a ready-to-paste prompt for claude.ai. You can also paste **your own** Anthropic API key in the sidebar to enable "Draft with AI".
+AI drafts the charter sections and suggests risks. There are three ways to use it:
+
+1. **Claude Code on your computer (Claude Pro or Max, no API key).** Install [Claude Code](https://claude.com/claude-code), sign in once by running `claude`, then start the app locally with:
+   ```
+   PM_LOCAL_CLAUDE=1 streamlit run app.py --server.address localhost
+   ```
+   The buttons call your own `claude` command with no tools, and put the reply into the form. Never set `PM_LOCAL_CLAUDE` on a shared or hosted server.
+2. **Your own Anthropic API key**, entered in the sidebar.
+3. **Copy and paste** with claude.ai: copy the prompt, then paste the reply back and the app fills the fields. This is the option for the hosted app.
 
 ## Run it
 
@@ -30,6 +38,7 @@ streamlit run app.py
 - `app.py` — the wizard: Initiating, export and sidebar progress.
 - `planning.py` — the Planning steps and documents.
 - `common.py` — shared helpers.
+- `ai_bridge.py` — calls local Claude Code and parses replies.
 - `pm_initiating_app.py` — earlier chat prototype that runs the skill through the API (needs `ANTHROPIC_API_KEY`).
 - `pmskills/` — git submodule of the skills repo.
 
