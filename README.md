@@ -32,3 +32,7 @@ streamlit run app.py
 - `common.py` — shared helpers.
 - `pm_initiating_app.py` — earlier chat prototype that runs the skill through the API (needs `ANTHROPIC_API_KEY`).
 - `pmskills/` — git submodule of the skills repo.
+
+## Licence
+
+[Apache 2.0](LICENSE). You are free to use, change and share this, including commercially, as long as you keep the [NOTICE](NOTICE) and credit **Janet Astwood** with a link to this repo.
