@@ -20,6 +20,8 @@ AI drafts the charter sections and suggests risks. There are three ways to use i
    ```
    PM_LOCAL_CLAUDE=1 streamlit run app.py --server.address localhost
    ```
+   Or on a Mac, double-click `start_local.command`: it installs what is needed, asks you to sign in if your login has expired, and opens the app.
+
    The buttons call your own `claude` command with no tools, and put the reply into the form. Never set `PM_LOCAL_CLAUDE` on a shared or hosted server.
 2. **Your own Anthropic API key**, entered in the sidebar.
 3. **Copy and paste** with claude.ai: copy the prompt, then paste the reply back and the app fills the fields. This is the option for the hosted app.
